@@ -528,16 +528,20 @@ function playPreset(preset) {
   reset('square');
   runBusy(async () => {
     await wait(200);
+    // 見本の 1 手は、つぶし折りなどで複数の手順になることがあるので、
+    // 「完成後の開き具合」は手の番号ではなく、その手で増えた手順に当てる
+    const t = {};
     for (const op of preset.steps) {
       const first = state.steps.length;
       const ok = await commit(applyOp(state, op));
       if (!ok) break;
       if (state.steps[first]) state.steps[first].caption = op.caption;
+      if (op.angle !== undefined) {
+        for (let i = first; i < state.steps.length; i++) t[i] = op.angle;
+      }
       renderSteps();
       await wait(150 / ui.speed);
     }
-    const t = {};
-    preset.steps.forEach((op, i) => { if (op.angle !== undefined && state.steps[i]) t[i] = op.angle; });
     await animateAngles(t, 900);
     if (preset.view) moveCamera(preset.view);
   });

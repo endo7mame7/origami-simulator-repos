@@ -137,7 +137,7 @@ export const PRESETS = [
   {
     id: 'crane',
     name: '鶴',
-    view: [1.6, -2.2, 1.6],
+    view: [0.6, -1.8, 3],
     steps: CRANE_STEPS(),
   },
 ];
