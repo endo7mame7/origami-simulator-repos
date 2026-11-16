@@ -5,6 +5,7 @@
 //   angle: 完成後に設定する開き具合（度）
 //   rotate / flip: 紙全体を回す・裏返す（rotate は deg 度）
 // view: 完成後のカメラの位置（注視点からの相対位置）
+// stand: 完成後に紙の +y を上にして立てて飾る（鶴など）
 // kind: 'sim' の見本は、展開図から物理シミュレーションで一度に折る（鶴）
 
 import { fold, flip, rotate, squash, reverseFold, petalFold, makeLine, sideOf } from './paper.js';
@@ -17,11 +18,12 @@ const R = Math.SQRT2; // 正方形を 45° 回したときの、中心から角�
 function CRANE_STEPS() {
   const HY = -0.5 + (1 - Math.SQRT1_2); // 花弁折りの線の高さ（正方基本形を回したあと）
   const TIP = [0.5, -0.5 - Math.SQRT1_2]; // 下の先
-  // 首と尾：中心線上の点 Q から、斜め 30° の線で脚を中割り折り
-  const Q = [0.5, HY - 0.16];
+  // 首と尾：羽のつけ根のすぐ下の点 Q から、ほぼ水平の線で脚を中割り折りする。
+  // 線の向き θ で折ると、脚（真下向き）は 2θ+90° の向きになる：首は 135°（前に 45°）、尾は 65°
+  const Q = [0.5, HY - 0.06];
   const dir = (deg, len = 1) => [Q[0] + Math.cos((deg * Math.PI) / 180) * len, Q[1] + Math.sin((deg * Math.PI) / 180) * len];
-  const NECK = [Q, dir(210)];
-  const TAIL = [Q, dir(-30)];
+  const NECK = [Q, dir(202.5)];
+  const TAIL = [Q, dir(-12.5)];
   // 首の先（脚の先 TIP を NECK の線で折り返した点）の近くで、頭を中割り折り
   const refl = (p, [a, b]) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
@@ -31,8 +33,9 @@ function CRANE_STEPS() {
   const NT = refl(TIP, NECK); // 首の先
   const nd = [NT[0] - Q[0], NT[1] - Q[1]];
   const nl = Math.hypot(...nd);
-  const HC = [NT[0] - (nd[0] / nl) * 0.22, NT[1] - (nd[1] / nl) * 0.22]; // 先から 0.22 の所
-  const hang = Math.atan2(nd[1], nd[0]) + (115 * Math.PI) / 180;
+  const HC = [NT[0] - (nd[0] / nl) * 0.2, NT[1] - (nd[1] / nl) * 0.2]; // 先から 0.2 の所
+  // 頭は首の向きから 105° 回った向き（前へ、斜め下）を向く。中割りの線はその半分の 52.5°
+  const hang = Math.atan2(nd[1], nd[0]) + (52.5 * Math.PI) / 180;
   const HEAD = [HC, [HC[0] + Math.cos(hang), HC[1] + Math.sin(hang)]];
   const HEADAT = [NT[0] - (nd[0] / nl) * 0.05, NT[1] - (nd[1] / nl) * 0.05];
   return [
@@ -49,8 +52,8 @@ function CRANE_STEPS() {
     { op: 'reverse', a: NECK[0], b: NECK[1], at: [0.45, -1.0], caption: '左の脚を中割り折りで上げて首にする' },
     { op: 'reverse', a: TAIL[0], b: TAIL[1], at: [0.55, -1.0], caption: '右の脚も中割り折りで上げて尾にする' },
     { op: 'reverse', a: HEAD[0], b: HEAD[1], at: HEADAT, caption: '首の先を中割り折りして頭を作る' },
-    { op: 'fold', a: [0, HY], b: [1, HY], at: [0.5, 0.4], type: 'valley', mode: 'component', caption: '手前の羽を下ろす', angle: 95 },
-    { op: 'fold', a: [0, HY], b: [1, HY], at: [0.5, 0.4], type: 'mountain', mode: 'component', select: 'bottom', caption: '向こうの羽も下ろす', angle: 95 },
+    { op: 'fold', a: [0, HY], b: [1, HY], at: [0.5, 0.4], type: 'valley', mode: 'component', caption: '手前の羽を下ろす', angle: 65 },
+    { op: 'fold', a: [0, HY], b: [1, HY], at: [0.5, 0.4], type: 'mountain', mode: 'component', select: 'bottom', caption: '向こうの羽も下ろす', angle: 65 },
   ];
 }
 
@@ -137,7 +140,8 @@ export const PRESETS = [
   {
     id: 'crane',
     name: '鶴',
-    view: [0.6, -1.8, 3],
+    view: [-2.0, -2.0, 0.9],
+    stand: true,
     steps: CRANE_STEPS(),
   },
 ];
