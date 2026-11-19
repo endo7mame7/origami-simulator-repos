@@ -105,20 +105,22 @@ const frontMesh = new THREE.Mesh(paperGeom, frontMat);
 const backMesh = new THREE.Mesh(paperGeom, backMat);
 frontMesh.castShadow = backMesh.castShadow = true;
 frontMesh.receiveShadow = backMesh.receiveShadow = true;
-scene.add(frontMesh, backMesh);
 
 const edgeGeom = new THREE.BufferGeometry();
 const edges = new THREE.LineSegments(edgeGeom, new THREE.LineBasicMaterial({
   color: 0x3a2a20, transparent: true, opacity: 0.35,
 }));
-scene.add(edges);
 
 // 折り筋（開いた後に残る線）
 const markGeom = new THREE.BufferGeometry();
 const marks = new THREE.LineSegments(markGeom, new THREE.LineBasicMaterial({
   color: 0x5a4a40, transparent: true, opacity: 0.55,
 }));
-scene.add(marks);
+
+// 紙全体（完成した作品を「立てて飾る」ときは、このグループごと起こす）
+const paperRoot = new THREE.Group();
+paperRoot.add(frontMesh, backMesh, edges, marks);
+scene.add(paperRoot);
 
 
 // 折り線のプレビュー
@@ -283,7 +285,48 @@ function rebuildGeometry() {
   markGeom.setAttribute('position', new THREE.Float32BufferAttribute(mp, 3));
   markGeom.computeBoundingSphere();
   lastPoseMinZ = minZ;
-  ground.position.z = Math.min(0, minZ) - 0.02;
+  updateStandBox();
+}
+
+// ================================================================ 立てて飾る
+// 紙の +y 方向を真上に向けて（x 軸まわりに 90° 起こして）床に置く。
+// 鶴のように、紙の面の中に首と尾があり、羽が面から立ち上がる作品向け。
+
+const STAND_Q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+const IDENTITY_Q = new THREE.Quaternion();
+const stand = {
+  on: false, // 立てるかどうか（目標）
+  k: 0, // 今の起き具合 0..1
+  offset: new THREE.Vector3(), // 立てたときに床の中心へ置くための移動量
+  center: new THREE.Vector3(), // 立てたときの注視点
+};
+
+function updateStandBox() {
+  paperGeom.computeBoundingBox();
+  const b = paperGeom.boundingBox;
+  // x 軸まわり +90° で (x, y, z) → (x, -z, y)
+  stand.offset.set(-(b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2, -b.min.y);
+  stand.center.set(0, 0, (b.max.y - b.min.y) * 0.4);
+}
+
+function applyStand(dt) {
+  const goal = stand.on ? 1 : 0;
+  if (stand.k !== goal) {
+    const step = dt / (700 / ui.speed);
+    stand.k = goal > stand.k ? Math.min(1, stand.k + step) : Math.max(0, stand.k - step);
+  }
+  const k = easeInOut(stand.k);
+  paperRoot.quaternion.slerpQuaternions(IDENTITY_Q, STAND_Q, k);
+  paperRoot.position.copy(stand.offset).multiplyScalar(k);
+  ground.position.z = (Math.min(0, lastPoseMinZ) - 0.02) * (1 - k) - 0.02 * k;
+  return k;
+}
+
+// 立てている作品を寝かせて、折れる状態に戻す
+async function layDown() {
+  if (!stand.on && stand.k === 0) return;
+  stand.on = false;
+  while (stand.k > 0) await new Promise((r) => requestAnimationFrame(r));
 }
 
 // ================================================================ アニメーション
@@ -336,6 +379,7 @@ async function runBusy(fn) {
   cancelInput();
   updateButtons();
   try {
+    await layDown();
     await fn();
   } finally {
     busy = false;
@@ -471,6 +515,8 @@ function reset(shape = ui.shape) {
   redoStack = [];
   ui.shape = shape;
   state = createPaper(...PAPER_SHAPES[shape]);
+  stand.on = false;
+  stand.k = 0;
   updateTextures();
   dirty = true;
   cancelInput();
@@ -528,17 +574,22 @@ function playPreset(preset) {
   reset('square');
   runBusy(async () => {
     await wait(200);
+    // 見本の 1 手は、つぶし折りなどで複数の手順になることがあるので、
+    // 「完成後の開き具合」は手の番号ではなく、その手で増えた手順に当てる
+    const t = {};
     for (const op of preset.steps) {
       const first = state.steps.length;
       const ok = await commit(applyOp(state, op));
       if (!ok) break;
       if (state.steps[first]) state.steps[first].caption = op.caption;
+      if (op.angle !== undefined) {
+        for (let i = first; i < state.steps.length; i++) t[i] = op.angle;
+      }
       renderSteps();
       await wait(150 / ui.speed);
     }
-    const t = {};
-    preset.steps.forEach((op, i) => { if (op.angle !== undefined && state.steps[i]) t[i] = op.angle; });
     await animateAngles(t, 900);
+    if (preset.stand) stand.on = true;
     if (preset.view) moveCamera(preset.view);
   });
 }
@@ -650,6 +701,11 @@ canvas.addEventListener('pointerdown', (ev) => {
     if (ev.button === 2 && input.phase === 'choose') cancelInput();
     return;
   }
+  if (stand.on || stand.k > 0) {
+    layDown();
+    updateHint();
+    return;
+  }
   if (anyPartial()) {
     toast('開いている手順があります。「たたむ」で折りたたんでから折ってください');
     return;
@@ -668,7 +724,7 @@ canvas.addEventListener('pointerdown', (ev) => {
 });
 
 canvas.addEventListener('pointermove', (ev) => {
-  if (busy || ui.orbit) { snapRing.visible = false; return; }
+  if (busy || ui.orbit || stand.k > 0) { snapRing.visible = false; return; }
   const raw = pointerToPaper(ev);
   if (!raw) return;
   input.shift = ev.shiftKey;
@@ -953,6 +1009,7 @@ function updateHint(msg) {
   const el = $('hint');
   if (msg) { el.textContent = msg; return; }
   if (busy) { el.textContent = ''; return; }
+  if (stand.on) { el.textContent = '完成！ 紙をクリックすると寝かせて、続きを折れます'; return; }
   if (ui.orbit) { el.textContent = 'ドラッグで視点を回転中（「⟲ 視点」で折るモードに戻ります）'; return; }
   if (input.phase === 'choose') {
     el.textContent = ui.type === 'squash' ? 'つぶしたい袋をクリック（Esc で取り消し）'
@@ -1240,20 +1297,25 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 
-function loop() {
+let lastFrame = performance.now();
+function loop(now = performance.now()) {
   requestAnimationFrame(loop);
-  // 注視点をゆっくり紙の中心へ
-  const d = targetGoal.clone().sub(controls.target);
+  const dt = Math.min(100, now - lastFrame);
+  lastFrame = now;
+  if (dirty) {
+    rebuildGeometry();
+    dirty = false;
+  }
+  const k = applyStand(dt);
+  // 注視点をゆっくり紙の中心へ（立てているときは作品の中心へ）
+  const goal = k > 0 ? targetGoal.clone().lerp(stand.center, k) : targetGoal;
+  const d = goal.clone().sub(controls.target);
   if (d.lengthSq() > 1e-8 && input.phase === 'idle') {
     d.multiplyScalar(0.08);
     controls.target.add(d);
     camera.position.add(d);
   }
   controls.update();
-  if (dirty) {
-    rebuildGeometry();
-    dirty = false;
-  }
   renderer.render(scene, camera);
 }
 
@@ -1272,6 +1334,7 @@ window.__origami = {
   get busy() { return busy; },
   playPreset: (id) => playPreset(PRESETS.find((p) => p.id === id)),
   bgm,
+  stand,
   setView,
   camera,
   controls,
